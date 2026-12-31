@@ -365,9 +365,12 @@ const engine = new Engine(GODOT_CONFIG);
 	}
 	const PACK = 'last-omen-pack';   // the pack's bundles as they were fetched (still encrypted)
 	const SHELL = 'last-omen-2';     // sw.js's shelf: the saved page, the engine
-	// ?saved: the build that is whole on this device, opened because the newest could not be
-	// fetched. It plays as it is and looks for nothing newer; the next launch tries again.
-	const SAVED = new URLSearchParams(location.search).has('saved');
+	// ?saved=<when>: the build that is whole on this device, opened because the newest could not be
+	// fetched. It plays as it is and looks for nothing newer. That word holds for a few minutes and
+	// leaves the address at once: kept there, it held a phone to an old build for hours (31 Dec 2026).
+	const SAVED = Date.now() - Number(new URLSearchParams(location.search).get('saved') || 0) < 600000;
+	const RESTED = new URLSearchParams(location.search).has('rest');
+	try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	const leaf = (url) => new URL(url, location.href).pathname.split('/').pop();
 
@@ -633,7 +636,7 @@ const engine = new Engine(GODOT_CONFIG);
 		} catch (e) { return bad(); }
 
 		if (diary.fell && !(await tellOfTheFall())) { return; }
-		if (new URLSearchParams(location.search).has('rest')) {   // the game that was open here until now goes first
+		if (RESTED) {   // the game that was open here until now goes first
 			statusNote.textContent = 'A new version';
 			await sleep(2500);
 		}
@@ -649,11 +652,14 @@ const engine = new Engine(GODOT_CONFIG);
 			// A bundle the site no longer has: a newer build replaced this one mid-download.
 			if (e && e.gone && once) { return location.reload(); }
 			const saved = SAVED ? null : await savedBuild(await openShell());
-			if (saved && saved.v !== BUILD.v) {   // the update can wait: play what is here
-				return location.replace(location.pathname + '?saved=1' + location.hash);
+			const old = () => location.replace(location.pathname + '?saved=' + Date.now() + location.hash);
+			const why = (e && (e.message || e.name)) || 'unknown';
+			if (saved && saved.v !== BUILD.v) {   // the update can wait: what is here can be played
+				if (navigator.onLine === false) { return old(); }
+				return choose('The new version did not finish downloading (' + why + '). What arrived is kept.',
+					[['Try again', () => location.reload()], ['Play the version on this phone', old]]);
 			}
-			return say('The game did not finish downloading (' +
-				((e && (e.message || e.name)) || 'unknown') +
+			return say('The game did not finish downloading (' + why +
 				'). What arrived is kept.<br><br>Tap to carry on.', true);
 		}
 		try { sessionStorage.removeItem('lo_gone'); } catch (e) {}
@@ -695,6 +701,26 @@ const engine = new Engine(GODOT_CONFIG);
 		} finally { Uint8Array.prototype.slice = slice; }
 	}
 
+	function wide(text, strong, act) {
+		const b = document.createElement('button');
+		b.textContent = text;
+		b.style.cssText = 'font:600 17px system-ui;padding:15px;border:1px solid #b08d4a;' +
+			(strong ? 'background:#b08d4a;color:#0b0b0e' : 'background:transparent;color:#d8cfb8');
+		b.onclick = () => act(b);
+		return b;
+	}
+
+	// A question over the whole page: some words, and a button for each answer (the first is the best).
+	function choose(says, answers) {
+		const box = document.createElement('div');
+		box.style.cssText = 'position:fixed;inset:0;z-index:20;background:#0b0b0e;color:#d8cfb8;font:17px system-ui;' +
+			'display:flex;flex-direction:column;justify-content:center;gap:16px;padding:28px;text-align:center';
+		const words = document.createElement('div');
+		words.textContent = says;
+		box.append(words, ...answers.map(([text, act], i) => wide(text, i === 0, act)));
+		document.body.append(box);
+	}
+
 	// The last visit ended without a goodbye: say where, and hand over the log. -> play on?
 	function tellOfTheFall() {
 		return new Promise((go) => {
@@ -713,22 +739,14 @@ const engine = new Engine(GODOT_CONFIG);
 			log.value = diary.told();
 			log.style.cssText = 'flex:1;min-height:0;background:#15151a;color:#a9a18c;border:1px solid #4a4434;' +
 				'padding:10px;font:12px ui-monospace,monospace;resize:none';
-			const button = (text, strong, act) => {
-				const b = document.createElement('button');
-				b.textContent = text;
-				b.style.cssText = 'font:600 17px system-ui;padding:15px;border:1px solid #b08d4a;' +
-					(strong ? 'background:#b08d4a;color:#0b0b0e' : 'background:transparent;color:#d8cfb8');
-				b.onclick = () => act(b);
-				return b;
-			};
-			const copy = button('Copy the log', false, async (b) => {
+			const copy = wide('Copy the log', false, async (b) => {
 				try { await navigator.clipboard.writeText(log.value); } catch (e) {
 					log.select();
 					document.execCommand('copy');
 				}
 				b.textContent = 'Copied';
 			});
-			const on = button('Play on', true, () => { box.remove(); go(true); });
+			const on = wide('Play on', true, () => { box.remove(); go(true); });
 			box.append(title, words, log, copy, on);
 			document.body.append(box);
 			log.scrollTop = log.scrollHeight;

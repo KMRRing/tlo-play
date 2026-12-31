@@ -17,7 +17,9 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 async function page(u) {
 	const saved = async () => (await caches.open(CACHE)).match('index.html');
 	const live = () => fetch(u.href, { cache: 'no-store' });
-	if (u.searchParams.has('saved')) { return (await saved()) || live(); }
+	// (?saved=1 is what the pages before 25.184 wrote, and kept in the address for good)
+	const asked = Date.now() - Number(u.searchParams.get('saved') || 0) < 600000;
+	if (asked) { return (await saved()) || live(); }
 	try { return await live(); } catch (e) {
 		return (await saved()) || new Response(NOT_YET, { headers: { 'content-type': 'text/html' } });
 	}
